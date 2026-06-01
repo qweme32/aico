@@ -1,5 +1,6 @@
 import type { Candidate, GenerateBody, Settings } from "./types.ts";
 import { concretizeColor, extractSvg, sanitizeSvg, svgToPngDataUrl } from "./svg.ts";
+import { log as logger } from "./log.ts";
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
 
@@ -135,7 +136,7 @@ function buildMessages(
   return messages;
 }
 
-const log = (...a: unknown[]) => console.log("[gen]", ...a);
+const log = (...a: unknown[]) => logger.gen(a.map(String).join(" "));
 
 /**
  * Stream a generation from OpenRouter. Forwards reasoning + content deltas through `emit`.

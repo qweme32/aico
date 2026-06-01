@@ -30,6 +30,8 @@ import {
 import { sanitizeSvg } from "./svg.ts";
 import { importUpload } from "./iconify.ts";
 import { exportIconifyJson, exportSvgZip } from "./export.ts";
+import { log, banner } from "./log.ts";
+import pkg from "../package.json" with { type: "json" };
 
 const PORT = Number(process.env.PORT) || 4317;
 const PUBLIC_DIR = join(import.meta.dir, "..", "public");
@@ -50,7 +52,9 @@ r.get("/api/projects", async () => json(await listProjects()));
 r.post("/api/projects", async (req) => {
   const { name } = await req.json();
   if (!name || !String(name).trim()) return err("Project name required");
-  return json(await createProject(String(name)), 201);
+  const proj = await createProject(String(name));
+  log.ok(`project created "${proj.id}" (${proj.name})`);
+  return json(proj, 201);
 });
 r.get("/api/projects/:id", async (_req, p) => {
   const proj = await getProject(p.id);
@@ -71,10 +75,13 @@ r.put("/api/projects/:id", async (req, p) => {
     allowed.overrides = clean;
   }
   const next = await updateProject(p.id, allowed);
+  if (next) log.info(`project updated "${p.id}" [${Object.keys(allowed).join(", ") || "none"}]`);
   return next ? json(next) : err("Project not found", 404);
 });
 r.delete("/api/projects/:id", async (_req, p) => {
-  return (await deleteProject(p.id)) ? json({ ok: true }) : err("Project not found", 404);
+  const ok = await deleteProject(p.id);
+  if (ok) log.warn(`project deleted "${p.id}"`);
+  return ok ? json({ ok: true }) : err("Project not found", 404);
 });
 
 // ---------- icon collection (upload / delete) ----------
@@ -97,10 +104,16 @@ r.post("/api/projects/:id/icons", async (req, p) => {
       errors.push(`${f.name}: ${(e as Error).message}`);
     }
   }
+  log.info(
+    `project "${p.id}" upload: +${added.length} icon(s)` +
+      (errors.length ? ` (${errors.length} failed)` : ""),
+  );
   return json({ added, errors });
 });
 r.delete("/api/projects/:id/icons/:name", async (_req, p) => {
-  return (await deleteIcon(p.id, p.name)) ? json({ ok: true }) : err("Icon not found", 404);
+  const ok = await deleteIcon(p.id, p.name);
+  if (ok) log.info(`project "${p.id}" icon deleted "${p.name}"`);
+  return ok ? json({ ok: true }) : err("Icon not found", 404);
 });
 
 // ---------- generate (SSE stream: status / reasoning / content / done / error) ----------
@@ -117,9 +130,9 @@ r.post("/api/projects/:id/generate", async (req, p) => {
     references = (await readAllIcons(p.id)).filter((r) => want.has(r.name));
   }
 
-  console.log(
-    `[generate] project="${proj.id}" task="${body.task.trim()}" ` +
-      `refs=${references.length} size=${body.size ?? 64}`,
+  log.gen(
+    `generate project="${proj.id}" task="${body.task.trim()}" ` +
+      `refs=${references.length} size=${body.size ?? 64} mode=${body.mode ?? "mono"}`,
   );
 
   const encoder = new TextEncoder();
@@ -135,9 +148,12 @@ r.post("/api/projects/:id/generate", async (req, p) => {
       try {
         const result = await generateIconStream(settings, proj.identity, references, body, send);
         await addSpend(p.id, result.meta.cost ?? 0);
-        console.log(`[generate] done project="${proj.id}" cost=${result.meta.cost ?? "?"}`);
+        log.ok(
+          `generated project="${proj.id}" ${result.meta.elapsedMs}ms ` +
+            `cost=$${(result.meta.cost ?? 0).toFixed(5)} tokens=${result.meta.totalTokens ?? "?"}`,
+        );
       } catch (e) {
-        console.error(`[generate] error project="${proj.id}":`, (e as Error).message);
+        log.err(`generate project="${proj.id}": ${(e as Error).message}`);
         // generateIconStream already emitted the error event; ensure client gets it.
       } finally {
         controller.close();
@@ -169,7 +185,10 @@ r.post("/api/projects/:id/identity/generate", async (req, p) => {
   try {
     const { text, meta } = await generateIdentity(settings, icons);
     await addSpend(p.id, meta.cost ?? 0);
-    console.log(`[identity] project="${proj.id}" len=${text.length} cost=${meta.cost ?? "?"}`);
+    log.ai(
+      `identity project="${proj.id}" icons=${icons.length} len=${text.length} ` +
+        `cost=$${(meta.cost ?? 0).toFixed(5)}`,
+    );
     return json({ identity: text, meta });
   } catch (e) {
     return err((e as Error).message, 500);
@@ -191,6 +210,7 @@ r.post("/api/projects/:id/approve", async (req, p) => {
     return err(`Invalid SVG: ${(e as Error).message}`);
   }
   const stored = await writeIcon(p.id, String(name), clean);
+  log.ok(`project "${p.id}" approved icon "${stored}" → collection`);
   return json({ name: stored });
 });
 
@@ -199,6 +219,7 @@ r.get("/api/projects/:id/export", async (_req, p, url) => {
   const proj = await getProject(p.id);
   if (!proj) return err("Project not found", 404);
   const format = url.searchParams.get("format") || "iconify";
+  log.info(`project "${p.id}" export format=${format} icons=${proj.icons.length}`);
   if (format === "svg") {
     const zip = await exportSvgZip(p.id);
     return new Response(zip as unknown as BodyInit, {
@@ -240,23 +261,32 @@ const server = Bun.serve({
   idleTimeout: 240, // generation can take a while
   async fetch(req) {
     const url = new URL(req.url);
+    let res: Response;
     if (url.pathname.startsWith("/api/")) {
       const m = r.match(req.method, url.pathname);
-      if (!m) return err("Not found", 404);
-      try {
-        return await m.handler(req, m.params, url);
-      } catch (e) {
-        return err((e as Error).message, 500);
+      if (!m) res = err("Not found", 404);
+      else {
+        try {
+          res = await m.handler(req, m.params, url);
+        } catch (e) {
+          log.err(`${req.method} ${url.pathname} — ${(e as Error).message}`);
+          res = err((e as Error).message, 500);
+        }
       }
+    } else {
+      res = await serveStatic(url.pathname);
     }
-    return serveStatic(url.pathname);
+    return res;
   },
 });
 
 await ensureDirs();
 const urlStr = `http://localhost:${server.port}`;
-console.log(`aico running at ${urlStr}`);
-console.log(`model: ${(await getSettings()).model || DEFAULT_SETTINGS.model}`);
+banner({
+  version: pkg.version,
+  url: urlStr,
+  model: (await getSettings()).model || DEFAULT_SETTINGS.model,
+});
 
 // Open the default browser (best-effort, cross-platform). Set AICO_NO_OPEN=1 to skip.
 if (!process.env.AICO_NO_OPEN) {
@@ -266,6 +296,6 @@ const openArgs = process.platform === "win32" ? ["/c", "start", "", urlStr] : [u
 try {
   Bun.spawn([opener, ...openArgs], { stdout: "ignore", stderr: "ignore" });
 } catch {
-  console.log(`Open ${urlStr} in your browser.`);
+  log.info(`Open ${urlStr} in your browser.`);
 }
 }

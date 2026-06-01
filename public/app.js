@@ -54,8 +54,6 @@ function openSettings() {
   $("#set-key").value = s.openrouterKey || "";
   $("#set-model").value = s.model || "openai/gpt-5.5";
   $("#set-temp").value = s.temperature ?? 0.7;
-  $("#set-referer").value = s.referer || "";
-  $("#set-title").value = s.title || "";
   $("#set-reasoning").value = s.reasoningEffort || "medium";
   $("#settings-status").textContent = "";
   $("#settings-modal").classList.remove("hidden");
@@ -66,8 +64,6 @@ async function saveSettings() {
     openrouterKey: $("#set-key").value.trim(),
     model: $("#set-model").value.trim() || "openai/gpt-5.5",
     temperature: parseFloat($("#set-temp").value) || 0,
-    referer: $("#set-referer").value.trim(),
-    title: $("#set-title").value.trim(),
     reasoningEffort: $("#set-reasoning").value,
   };
   try {
@@ -124,18 +120,20 @@ async function selectProject(id) {
   state.refWeights = {};
   $("#empty-state").classList.add("hidden");
   $("#project-view").classList.remove("hidden");
+  $("#tabs").classList.remove("hidden");
   $("#candidate").classList.add("hidden");
   renderProjectList();
   await renderAll();
 }
 
 // ---------- tabs ----------
+const TABS = ["generate", "project", "export"];
 function switchTab(name) {
   state.tab = name;
-  $("#page-generate").classList.toggle("hidden", name !== "generate");
-  $("#page-project").classList.toggle("hidden", name !== "project");
-  $("#tab-generate").classList.toggle("active", name === "generate");
-  $("#tab-project").classList.toggle("active", name === "project");
+  for (const t of TABS) {
+    $(`#page-${t}`).classList.toggle("hidden", t !== name);
+    $(`#tab-${t}`).classList.toggle("active", t === name);
+  }
 }
 
 // ---------- render ----------
@@ -162,6 +160,7 @@ function renderProjectPage() {
   $("#stat-requests").textContent = p.requests || 0;
   $("#stat-icons").textContent = p.icons.length;
   $("#icon-count").textContent = p.icons.length;
+  $("#export-count").textContent = p.icons.length;
   updateIdentityBtn();
   renderIdentityPicker();
 }
@@ -369,6 +368,7 @@ async function deleteProject() {
   await api(`/api/projects/${state.current.id}`, { method: "DELETE" });
   state.current = null;
   $("#project-view").classList.add("hidden");
+  $("#tabs").classList.add("hidden");
   $("#empty-state").classList.remove("hidden");
   await loadProjects();
 }
@@ -461,6 +461,22 @@ function scrollChat() {
   log.scrollTop = log.scrollHeight;
 }
 
+// Live elapsed-seconds counter shown in the loader during generation.
+function startGenTimer() {
+  stopGenTimer();
+  const t0 = performance.now();
+  state._timer = setInterval(() => {
+    const el = $("#gen-timer");
+    if (el) el.textContent = ((performance.now() - t0) / 1000).toFixed(1) + "s";
+  }, 100);
+}
+function stopGenTimer() {
+  if (state._timer) {
+    clearInterval(state._timer);
+    state._timer = null;
+  }
+}
+
 function handleEvent(ev) {
   switch (ev.type) {
     case "status":
@@ -497,6 +513,7 @@ function handleEvent(ev) {
       break;
     }
     case "done": {
+      stopGenTimer();
       state.candidate = { svg: ev.svg, raw: ev.raw, task: state._task, mode: state.mode };
       $("#candidate-svg").innerHTML = ev.svg;
       $("#candidate-raw").textContent = ev.raw;
@@ -527,10 +544,12 @@ async function generate(body) {
   state._task = body.task;
   state.candidate = null;
   $("#candidate").classList.remove("hidden");
-  $("#candidate-svg").innerHTML = "";
+  $("#candidate-svg").innerHTML =
+    `<div class="gen-loader"><span class="gen-loader-glyph">✦</span><span class="gen-timer" id="gen-timer">0.0s</span></div>`;
   $("#chat-spinner").classList.remove("hidden");
   resetChat();
   $("#gen-status").textContent = "generating…";
+  startGenTimer();
   $("#candidate").scrollIntoView({ behavior: "smooth", block: "nearest" });
 
   try {
@@ -567,6 +586,7 @@ async function generate(body) {
     toast(e.message, "err");
     chatStatus("⚠ " + e.message);
   } finally {
+    stopGenTimer();
     $("#chat-spinner").classList.add("hidden");
     $("#gen-status").textContent = "";
     btns.forEach((b) => ($(b).disabled = false));
@@ -646,6 +666,7 @@ function wire() {
 
   $("#tab-generate").onclick = () => switchTab("generate");
   $("#tab-project").onclick = () => switchTab("project");
+  $("#tab-export").onclick = () => switchTab("export");
 
   $("#btn-save-name").onclick = saveName;
   $("#btn-delete-project").onclick = deleteProject;

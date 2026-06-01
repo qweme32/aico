@@ -4,12 +4,20 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>aico — AI icon generator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/style.css" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><text y='18' font-size='18'>✦</text></svg>" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">✦ aico</div>
+    <nav id="tabs" class="tabs hidden">
+      <button id="tab-generate" class="tab active"><span class="tab-ico">✦</span>Generate</button>
+      <button id="tab-project" class="tab"><span class="tab-ico">⚙</span>Project</button>
+      <button id="tab-export" class="tab"><span class="tab-ico">⬇</span>Export</button>
+    </nav>
     <div class="spacer"></div>
     <span id="model-badge" class="badge" title="active model"></span>
     <button id="btn-settings" class="ghost">⚙ Settings</button>
@@ -30,10 +38,6 @@
       <section id="project-view" class="project-view hidden">
         <div class="project-head">
           <h1 id="project-name"></h1>
-          <nav class="tabs">
-            <button id="tab-generate" class="tab active">Generate</button>
-            <button id="tab-project" class="tab">Project</button>
-          </nav>
         </div>
 
         <!-- ===================== GENERATE PAGE ===================== -->
@@ -173,12 +177,27 @@
               <label class="link">browse<input id="file-input" type="file" accept=".svg,.json" multiple hidden /></label>
             </div>
             <div id="ref-errors" class="errors"></div>
-            <div class="row">
-              <button id="btn-export-svg" class="ghost">⬇ Export SVG (zip)</button>
-              <button id="btn-export-iconify" class="ghost">⬇ Export IconifyJSON</button>
-            </div>
             <div id="icons" class="icon-grid"></div>
           </details>
+        </div>
+
+        <!-- ===================== EXPORT PAGE ===================== -->
+        <div id="page-export" class="page hidden">
+          <div class="card">
+            <p class="muted" style="margin-top:0">Download the collection (<span id="export-count">0</span> icons) in your preferred format.</p>
+            <div class="export-grid">
+              <button id="btn-export-svg" class="export-card">
+                <span class="export-ico">⬇</span>
+                <span class="export-title">SVG bundle</span>
+                <span class="export-sub">.zip — one .svg per icon</span>
+              </button>
+              <button id="btn-export-iconify" class="export-card">
+                <span class="export-ico">{ }</span>
+                <span class="export-title">IconifyJSON</span>
+                <span class="export-sub">.json — single Iconify set</span>
+              </button>
+            </div>
+          </div>
         </div>
       </section>
     </main>
@@ -203,12 +222,6 @@
           <option value="medium">medium</option>
           <option value="high">high</option>
         </select>
-      </label>
-      <label>HTTP-Referer
-        <input id="set-referer" type="text" />
-      </label>
-      <label>X-Title
-        <input id="set-title" type="text" />
       </label>
       <div class="row end">
         <button id="btn-settings-cancel" class="ghost">Cancel</button>
