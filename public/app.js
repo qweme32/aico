@@ -13,6 +13,9 @@ const state = {
   mode: "mono", // "mono" | "color"
   models: [], // preset ModelInfo list from /api/models
   genModel: "", // per-generation model override ("" = inherit project/global)
+  count: 1, // parallel generations (1-4)
+  lanes: [], // active generation lanes
+  selected: null, // index of chosen lane
   _setModel: "", // pending global model (settings modal)
   _ovModel: "", // pending project override model
   _setReasoning: "medium", // pending global reasoning effort
@@ -153,6 +156,24 @@ async function loadModels() {
     state.models = await api("/api/models");
   } catch {
     state.models = [];
+  }
+}
+
+// OpenRouter key balance shown in the topbar; refreshed after each generation.
+async function loadCredits() {
+  const el = $("#credits-badge");
+  try {
+    const c = await api("/api/credits");
+    if (c && typeof c.remaining === "number") {
+      el.textContent = `$${c.remaining.toFixed(2)}`;
+      el.title = `OpenRouter balance — $${c.remaining.toFixed(4)} left (used $${(c.usage || 0).toFixed(2)})`;
+      el.classList.toggle("low", c.remaining < 1);
+      el.classList.remove("hidden");
+    } else {
+      el.classList.add("hidden");
+    }
+  } catch {
+    el.classList.add("hidden");
   }
 }
 
@@ -304,6 +325,7 @@ async function saveSettings() {
     });
     $("#model-badge").textContent = state.settings.model;
     $("#settings-modal").classList.add("hidden");
+    loadCredits(); // key may have changed
     // Global changed → refresh dependent inherit labels.
     if (state.current) {
       renderOvPickers();
@@ -402,6 +424,8 @@ function renderProjectPage() {
   $("#stat-icons").textContent = p.icons.length;
   $("#icon-count").textContent = p.icons.length;
   $("#export-count").textContent = p.icons.length;
+  $("#export-prefix").placeholder = p.id;
+  updateExportFname();
   updateIdentityBtn();
   renderIdentityPicker();
 }
@@ -657,26 +681,35 @@ function refWeightsPayload() {
   return out;
 }
 
-// ---- chat panel rendering ----
-let chatEls = { reasoning: null, content: null };
-
-function resetChat() {
-  $("#chat-log").innerHTML = "";
-  chatEls = { reasoning: null, content: null };
-  $("#candidate-stage").textContent = "";
+// ---- parallel generation lanes ----
+function setCount(n) {
+  state.count = Math.min(4, Math.max(1, n));
+  for (const b of document.querySelectorAll("#gen-count .seg-btn")) {
+    b.classList.toggle("active", +b.dataset.n === state.count);
+  }
 }
 
-function chatStatus(msg) {
-  const div = document.createElement("div");
-  div.className = "chat-status";
-  div.textContent = msg;
-  $("#chat-log").appendChild(div);
-  $("#candidate-stage").textContent = msg;
-  scrollChat();
+function baseBody(task) {
+  return {
+    task,
+    refs: [...state.selectedRefs],
+    refWeights: refWeightsPayload(),
+    size: genSize(),
+    mode: state.mode,
+    model: state.genModel,
+  };
 }
 
-function chatBlock(kind) {
-  if (chatEls[kind]) return chatEls[kind];
+function laneMetaText(m) {
+  const p = [];
+  if (typeof m.elapsedMs === "number") p.push(`${(m.elapsedMs / 1000).toFixed(1)}s`);
+  if (typeof m.cost === "number") p.push(`$${m.cost.toFixed(5)}`);
+  if (typeof m.totalTokens === "number") p.push(`${m.totalTokens} tok`);
+  return p.join(" · ");
+}
+
+function laneBlock(lane, kind) {
+  if (lane.el.blocks[kind]) return lane.el.blocks[kind];
   const wrap = document.createElement("div");
   wrap.className = `chat-block ${kind}`;
   const head = document.createElement("div");
@@ -686,39 +719,18 @@ function chatBlock(kind) {
   body.className = "chat-block-body";
   wrap.appendChild(head);
   wrap.appendChild(body);
-  $("#chat-log").appendChild(wrap);
-  chatEls[kind] = body;
+  lane.el.log.appendChild(wrap);
+  lane.el.blocks[kind] = body;
   return body;
 }
 
-function scrollChat() {
-  const log = $("#chat-log");
-  log.scrollTop = log.scrollHeight;
-}
-
-// Live elapsed-seconds counter shown in the loader during generation.
-function startGenTimer() {
-  stopGenTimer();
-  const t0 = performance.now();
-  state._timer = setInterval(() => {
-    const el = $("#gen-timer");
-    if (el) el.textContent = ((performance.now() - t0) / 1000).toFixed(1) + "s";
-  }, 100);
-}
-function stopGenTimer() {
-  if (state._timer) {
-    clearInterval(state._timer);
-    state._timer = null;
-  }
-}
-
-function handleEvent(ev) {
+function laneEvent(lane, ev) {
+  const el = lane.el;
   switch (ev.type) {
     case "status":
-      chatStatus(ev.message);
+      el.phase.textContent = ev.message || "";
       break;
     case "request": {
-      // First block: what aico actually sends to the model (collapsed by default).
       const wrap = document.createElement("details");
       wrap.className = "chat-block system";
       const head = document.createElement("summary");
@@ -729,74 +741,118 @@ function handleEvent(ev) {
       body.textContent = ev.prompt || "";
       wrap.appendChild(head);
       wrap.appendChild(body);
-      $("#chat-log").appendChild(wrap);
-      scrollChat();
+      el.log.appendChild(wrap);
       break;
     }
-    case "reasoning": {
-      const el = chatBlock("reasoning");
-      el.textContent += ev.delta;
-      $("#candidate-stage").textContent = "thinking…";
-      scrollChat();
+    case "reasoning":
+      laneBlock(lane, "reasoning").textContent += ev.delta;
+      el.phase.textContent = "thinking…";
+      el.log.scrollTop = el.log.scrollHeight;
       break;
-    }
-    case "content": {
-      const el = chatBlock("content");
-      el.textContent += ev.delta;
-      $("#candidate-stage").textContent = "writing SVG…";
-      scrollChat();
+    case "content":
+      laneBlock(lane, "content").textContent += ev.delta;
+      el.phase.textContent = "writing SVG…";
+      el.log.scrollTop = el.log.scrollHeight;
       break;
-    }
-    case "done": {
-      stopGenTimer();
-      state.candidate = { svg: ev.svg, raw: ev.raw, task: state._task, mode: state.mode };
-      $("#candidate-svg").innerHTML = ev.svg;
-      $("#candidate-raw").textContent = ev.raw;
-      const m = ev.meta || {};
-      const rows = [];
-      if (typeof m.elapsedMs === "number") rows.push(["time", `${(m.elapsedMs / 1000).toFixed(1)}s`]);
-      if (typeof m.cost === "number") rows.push(["cost", `$${m.cost.toFixed(5)}`]);
-      if (typeof m.totalTokens === "number") rows.push(["tokens", String(m.totalTokens)]);
-      $("#candidate-stage").innerHTML =
-        `<div class="gen-meta"><div class="gen-meta-row done">done ✓</div>` +
-        rows.map(([k, v]) => `<div class="gen-meta-row"><span>${k}</span><b>${v}</b></div>`).join("") +
-        `</div>`;
-      chatStatus("done ✓ · " + rows.map(([k, v]) => `${k} ${v}`).join(" · "));
-      if (!$("#candidate-name").value.trim()) $("#candidate-name").value = suggestName(state._task);
-      scrollChat();
+    case "done":
+      laneDone(lane, ev);
       break;
-    }
     case "error":
-      chatStatus("⚠ " + ev.message);
-      toast(ev.message, "err");
+      laneError(lane, ev.message);
       break;
   }
 }
 
-async function generate(body) {
-  const btns = ["#btn-generate", "#btn-regenerate", "#btn-regenerate-feedback", "#btn-approve"];
-  btns.forEach((b) => ($(b).disabled = true));
-  state._task = body.task;
-  state.candidate = null;
-  $("#candidate").classList.remove("hidden");
-  $("#candidate-svg").innerHTML =
-    `<div class="gen-loader"><span class="gen-loader-glyph">✦</span><span class="gen-timer" id="gen-timer">0.0s</span></div>`;
-  $("#chat-spinner").classList.remove("hidden");
-  resetChat();
-  $("#gen-status").textContent = "generating…";
-  startGenTimer();
-  $("#candidate").scrollIntoView({ behavior: "smooth", block: "nearest" });
+function laneDone(lane, ev) {
+  stopLaneTimer(lane);
+  lane.status = "done";
+  lane.svg = ev.svg;
+  lane.raw = ev.raw;
+  lane.meta = ev.meta || {};
+  lane.el.preview.innerHTML = ev.svg;
+  lane.el.phase.innerHTML = `<span class="lane-done">done ✓</span> ${laneMetaText(lane.meta)}`;
+  lane.el.time.textContent = "";
+  lane.el.card.classList.add("ready");
+  lane.el.pick.disabled = false;
+  lane.el.pick.textContent = "Select";
+  // Single lane → auto-select.
+  if (state.lanes.length === 1 && state.selected == null) selectLane(0);
+}
 
+function laneError(lane, msg) {
+  stopLaneTimer(lane);
+  lane.status = "error";
+  lane.el.preview.innerHTML = `<div class="lane-err">⚠</div>`;
+  lane.el.phase.textContent = "error: " + (msg || "failed");
+  lane.el.card.classList.add("failed");
+  lane.el.pick.textContent = "failed";
+}
+
+function startLaneTimer(lane) {
+  lane._t0 = performance.now();
+  lane._timer = setInterval(() => {
+    if (lane.el.time) lane.el.time.textContent = ((performance.now() - lane._t0) / 1000).toFixed(1) + "s";
+  }, 100);
+}
+function stopLaneTimer(lane) {
+  if (lane._timer) {
+    clearInterval(lane._timer);
+    lane._timer = null;
+  }
+}
+
+function buildLaneCard(lane) {
+  const card = document.createElement("div");
+  card.className = "lane";
+  card.dataset.i = lane.i;
+  card.innerHTML =
+    `<div class="lane-prev svg-box"><div class="gen-loader"><span class="gen-loader-glyph">✦</span></div></div>` +
+    `<div class="lane-bar"><span class="lane-tag">#${lane.i + 1}</span>` +
+    `<span class="lane-phase">queued…</span><span class="lane-time">0.0s</span></div>` +
+    `<details class="lane-act"><summary class="chat-block-head">model activity</summary>` +
+    `<div class="lane-log chat-log"></div></details>` +
+    `<button class="lane-pick ghost" disabled>…</button>`;
+  lane.el = {
+    card,
+    preview: card.querySelector(".lane-prev"),
+    phase: card.querySelector(".lane-phase"),
+    time: card.querySelector(".lane-time"),
+    log: card.querySelector(".lane-log"),
+    pick: card.querySelector(".lane-pick"),
+    blocks: {},
+  };
+  const sel = () => selectLane(lane.i);
+  lane.el.pick.onclick = (e) => {
+    e.stopPropagation();
+    sel();
+  };
+  lane.el.preview.onclick = sel;
+  return card;
+}
+
+function selectLane(i) {
+  const lane = state.lanes[i];
+  if (!lane || lane.status !== "done") return;
+  state.selected = i;
+  state.candidate = { svg: lane.svg, raw: lane.raw, task: state._task, mode: lane.mode, model: lane.model };
+  for (const l of state.lanes) l.el.card.classList.toggle("sel", l.i === i);
+  $("#candidate-controls").classList.remove("hidden");
+  $("#candidate-svg").innerHTML = lane.svg;
+  $("#candidate-raw").textContent = lane.raw;
+  if (!$("#candidate-name").value.trim()) $("#candidate-name").value = suggestName(state._task);
+  $("#candidate-controls").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function runLane(lane, body) {
+  startLaneTimer(lane);
+  lane.el.phase.textContent = "sending…";
   try {
     const res = await fetch(`/api/projects/${state.current.id}/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (!res.ok || !res.body) {
-      const txt = await res.text();
-      throw new Error(txt || res.statusText);
-    }
+    if (!res.ok || !res.body) throw new Error((await res.text()) || res.statusText);
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
@@ -811,62 +867,75 @@ async function generate(body) {
         const line = chunk.trim();
         if (!line.startsWith("data:")) continue;
         try {
-          handleEvent(JSON.parse(line.slice(5).trim()));
-        } catch (e) {
-          console.warn("[gen] bad event", e, line);
+          laneEvent(lane, JSON.parse(line.slice(5).trim()));
+        } catch {
+          /* ignore bad event */
         }
       }
     }
+    if (lane.status === "run") laneError(lane, "no result");
   } catch (e) {
-    toast(e.message, "err");
-    chatStatus("⚠ " + e.message);
+    laneError(lane, e.message);
   } finally {
-    stopGenTimer();
-    $("#chat-spinner").classList.add("hidden");
-    $("#gen-status").textContent = "";
-    btns.forEach((b) => ($(b).disabled = false));
-    // Refresh spend stats after the request settles.
-    try {
-      refreshSpend(await api(`/api/projects/${state.current.id}`));
-    } catch {
-      /* non-fatal */
-    }
+    stopLaneTimer(lane);
   }
+}
+
+async function generateBatch(body) {
+  const n = state.count;
+  const btns = ["#btn-generate", "#btn-regenerate", "#btn-regenerate-feedback", "#btn-approve"];
+  btns.forEach((b) => ($(b).disabled = true));
+  state._task = body.task;
+  state.candidate = null;
+  state.selected = null;
+  state.lanes = [];
+  $("#candidate").classList.remove("hidden");
+  $("#candidate-controls").classList.add("hidden");
+  $("#candidate-name").value = "";
+
+  const grid = $("#gen-results");
+  grid.innerHTML = "";
+  grid.dataset.n = n;
+  for (let i = 0; i < n; i++) {
+    const lane = { i, status: "run", svg: null, raw: null, meta: null, mode: body.mode, model: body.model };
+    grid.appendChild(buildLaneCard(lane));
+    state.lanes.push(lane);
+  }
+  $("#gen-status").textContent = `generating ${n}…`;
+  $("#candidate").scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+  await Promise.all(state.lanes.map((lane) => runLane(lane, { ...body })));
+
+  $("#gen-status").textContent = "";
+  btns.forEach((b) => ($(b).disabled = false));
+  try {
+    refreshSpend(await api(`/api/projects/${state.current.id}`));
+  } catch {
+    /* non-fatal */
+  }
+  loadCredits(); // balance changed after spending
 }
 
 async function startGenerate() {
   const task = $("#task").value.trim();
   if (!task) return toast("Enter a task first", "err");
-  $("#candidate-name").value = "";
   $("#decline-comment").value = "";
-  await generate({
-    task,
-    refs: [...state.selectedRefs],
-    refWeights: refWeightsPayload(),
-    size: genSize(),
-    mode: state.mode,
-    model: state.genModel,
-  });
+  await generateBatch(baseBody(task));
 }
 
 async function regenerate(withFeedback) {
-  const c = state.candidate;
-  if (!c) return;
-  const body = {
-    task: c.task,
-    refs: [...state.selectedRefs],
-    refWeights: refWeightsPayload(),
-    size: genSize(),
-    mode: state.mode,
-    model: state.genModel,
-  };
+  const task = state._task || $("#task").value.trim();
+  if (!task) return toast("Enter a task first", "err");
+  const body = baseBody(task);
   if (withFeedback) {
+    const c = state.candidate;
+    if (!c) return toast("Select a variant first", "err");
     const comment = $("#decline-comment").value.trim();
     if (!comment) return toast("Add feedback first", "err");
     body.comment = comment;
     body.previousSvg = c.svg;
   }
-  await generate(body);
+  await generateBatch(body);
 }
 
 async function approve() {
@@ -890,8 +959,20 @@ async function approve() {
 }
 
 // ---------- export ----------
+function exportPrefix() {
+  return ($("#export-prefix").value.trim() || state.current.id);
+}
 function exportCollection(format) {
-  window.location.href = `/api/projects/${state.current.id}/export?format=${format}`;
+  const prefix = encodeURIComponent(exportPrefix());
+  window.location.href = `/api/projects/${state.current.id}/export?format=${format}&prefix=${prefix}`;
+}
+// Live filename preview as the user types the prefix.
+function updateExportFname() {
+  const slug = exportPrefix()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "project";
+  $("#export-fname").textContent = `${slug}.aico-<timestamp>.json`;
 }
 
 // ---------- wiring ----------
@@ -920,6 +1001,10 @@ function wire() {
   };
   $("#btn-save-overrides").onclick = saveOverrides;
 
+  for (const b of document.querySelectorAll("#gen-count .seg-btn")) {
+    b.onclick = () => setCount(+b.dataset.n);
+  }
+
   $("#btn-generate").onclick = startGenerate;
   $("#btn-regenerate").onclick = () => regenerate(false);
   $("#btn-regenerate-feedback").onclick = () => regenerate(true);
@@ -936,6 +1021,7 @@ function wire() {
 
   $("#btn-export-svg").onclick = () => exportCollection("svg");
   $("#btn-export-iconify").onclick = () => exportCollection("iconify");
+  $("#export-prefix").addEventListener("input", updateExportFname);
 
   $("#file-input").onchange = (e) => uploadFiles(e.target.files);
 
@@ -961,6 +1047,7 @@ function wire() {
   try {
     await loadSettings();
     await loadModels();
+    loadCredits();
     await loadProjects();
     if (!state.settings.openrouterKey) {
       toast("Set your OpenRouter API key in Settings", "err");

@@ -20,6 +20,7 @@ import {
   writeIcon,
   deleteIcon,
   readAllIcons,
+  slugify,
 } from "./store.ts";
 import {
   generateIconStream,
@@ -50,6 +51,24 @@ r.put("/api/settings", async (req) => {
 
 // ---------- models (preset list + live pricing) ----------
 r.get("/api/models", async () => json(await listModels()));
+
+// ---------- OpenRouter key balance ----------
+r.get("/api/credits", async () => {
+  const s = await getSettings();
+  if (!s.openrouterKey) return json({ remaining: null });
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/credits", {
+      headers: { Authorization: `Bearer ${s.openrouterKey}` },
+    });
+    if (!res.ok) return json({ remaining: null });
+    const j: any = await res.json();
+    const total = Number(j?.data?.total_credits ?? 0);
+    const usage = Number(j?.data?.total_usage ?? 0);
+    return json({ remaining: total - usage, total, usage });
+  } catch {
+    return json({ remaining: null });
+  }
+});
 
 // ---------- projects ----------
 r.get("/api/projects", async () => json(await listProjects()));
@@ -225,21 +244,23 @@ r.get("/api/projects/:id/export", async (_req, p, url) => {
   const proj = await getProject(p.id);
   if (!proj) return err("Project not found", 404);
   const format = url.searchParams.get("format") || "iconify";
-  log.info(`project "${p.id}" export format=${format} icons=${proj.icons.length}`);
+  const prefix = slugify(url.searchParams.get("prefix") || p.id);
+  const ts = Date.now();
+  log.info(`project "${p.id}" export format=${format} prefix=${prefix} icons=${proj.icons.length}`);
   if (format === "svg") {
     const zip = await exportSvgZip(p.id);
     return new Response(zip as unknown as BodyInit, {
       headers: {
         "Content-Type": "application/zip",
-        "Content-Disposition": `attachment; filename="${p.id}-svg.zip"`,
+        "Content-Disposition": `attachment; filename="${prefix}.aico-${ts}.zip"`,
       },
     });
   }
-  const jsonStr = await exportIconifyJson(p.id);
+  const jsonStr = await exportIconifyJson(p.id, prefix);
   return new Response(jsonStr, {
     headers: {
       "Content-Type": "application/json",
-      "Content-Disposition": `attachment; filename="${p.id}.json"`,
+      "Content-Disposition": `attachment; filename="${prefix}.aico-${ts}.json"`,
     },
   });
 });

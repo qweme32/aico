@@ -19,6 +19,7 @@
       <button id="tab-export" class="tab"><span class="tab-ico">⬇</span>Export</button>
     </nav>
     <div class="spacer"></div>
+    <span id="credits-badge" class="badge credits hidden" title="OpenRouter key balance"></span>
     <span id="model-badge" class="badge" title="active model"></span>
     <button id="btn-settings" class="ghost">⚙ Settings</button>
   </header>
@@ -62,6 +63,15 @@
                 <span class="opt-label">Model</span>
                 <div id="gen-model-picker" class="opt-ctl"></div>
               </div>
+              <div class="opt-row">
+                <span class="opt-label">Parallel</span>
+                <div class="seg" id="gen-count">
+                  <button type="button" class="seg-btn active" data-n="1">1</button>
+                  <button type="button" class="seg-btn" data-n="2">2</button>
+                  <button type="button" class="seg-btn" data-n="3">3</button>
+                  <button type="button" class="seg-btn" data-n="4">4</button>
+                </div>
+              </div>
             </div>
 
             <div class="gen-refs-head">
@@ -80,35 +90,34 @@
             </div>
 
             <div id="candidate" class="candidate hidden">
-              <div class="candidate-top">
-                <div class="candidate-preview">
-                  <div id="candidate-svg" class="svg-box big"></div>
-                  <div id="candidate-stage" class="muted stage"></div>
-                </div>
-                <div class="chat-panel">
-                  <div class="chat-head">
-                    <span>Model activity</span>
-                    <span id="chat-spinner" class="spinner hidden"></span>
+              <div id="gen-results" class="gen-results"></div>
+
+              <div id="candidate-controls" class="candidate-controls hidden">
+                <div class="sel-row">
+                  <div class="sel-preview">
+                    <div class="sel-head">Selected variant</div>
+                    <div id="candidate-svg" class="svg-box big"></div>
                   </div>
-                  <div id="chat-log" class="chat-log"></div>
+                  <div class="sel-fields">
+                    <label>Icon name
+                      <input id="candidate-name" type="text" placeholder="icon-name" />
+                    </label>
+                    <div class="row">
+                      <button id="btn-approve" class="primary">✓ Approve → add to collection</button>
+                    </div>
+                    <label>Decline / feedback
+                      <textarea id="decline-comment" rows="2" placeholder="What to change… then Regenerate with feedback"></textarea>
+                    </label>
+                    <div class="row">
+                      <button id="btn-regenerate" class="ghost">↻ Regenerate all</button>
+                      <button id="btn-regenerate-feedback" class="ghost">↻ Regenerate w/ feedback</button>
+                    </div>
+                    <details>
+                      <summary class="muted">Raw model output</summary>
+                      <pre id="candidate-raw" class="raw"></pre>
+                    </details>
+                  </div>
                 </div>
-              </div>
-              <div class="candidate-controls">
-                <label>Icon name
-                  <input id="candidate-name" type="text" placeholder="icon-name" />
-                </label>
-                <div class="row">
-                  <button id="btn-approve" class="primary">✓ Approve → add to collection</button>
-                  <button id="btn-regenerate" class="ghost">↻ Regenerate</button>
-                </div>
-                <label>Decline / feedback
-                  <textarea id="decline-comment" rows="2" placeholder="What to change… then Regenerate with feedback"></textarea>
-                </label>
-                <button id="btn-regenerate-feedback" class="ghost">↻ Regenerate with feedback</button>
-                <details>
-                  <summary class="muted">Raw model output</summary>
-                  <pre id="candidate-raw" class="raw"></pre>
-                </details>
               </div>
             </div>
           </details>
@@ -187,6 +196,10 @@
         <div id="page-export" class="page hidden">
           <div class="card">
             <p class="muted" style="margin-top:0">Download the collection (<span id="export-count">0</span> icons) in your preferred format.</p>
+            <label>Collection prefix
+              <input id="export-prefix" type="text" placeholder="project id" />
+            </label>
+            <p class="muted" style="margin:4px 0 14px">File: <code id="export-fname">prefix.aico-&lt;timestamp&gt;.json</code></p>
             <div class="export-grid">
               <button id="btn-export-svg" class="export-card">
                 <span class="export-ico">⬇</span>

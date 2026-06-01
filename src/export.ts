@@ -2,10 +2,10 @@ import { zipSync, strToU8 } from "fflate";
 import { readAllIcons } from "./store.ts";
 import { buildIconifyJson } from "./iconify.ts";
 
-/** Project icon collection -> IconifyJSON string. */
-export async function exportIconifyJson(projectId: string): Promise<string> {
+/** Project icon collection -> IconifyJSON string. `prefix` sets the collection prefix. */
+export async function exportIconifyJson(projectId: string, prefix?: string): Promise<string> {
   const icons = await readAllIcons(projectId);
-  const json = buildIconifyJson(projectId, icons);
+  const json = buildIconifyJson(prefix?.trim() || projectId, icons);
   return JSON.stringify(json, null, 2);
 }
 

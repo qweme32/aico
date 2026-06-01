@@ -170,13 +170,18 @@ export async function updateProject(id: string, patch: Partial<Project>): Promis
   return next;
 }
 
-// Add a request's cost to the project's running total (atomic-ish read-modify-write).
-export async function addSpend(id: string, cost: number): Promise<void> {
-  const meta = await readProjectMeta(id);
-  if (!meta) return;
-  meta.requests += 1;
-  if (typeof cost === "number" && cost > 0) meta.spent += cost;
-  await writeFile(join(projectDir(id), "project.json"), JSON.stringify(meta, null, 2), "utf8");
+// Serialize spend writes so parallel generations don't clobber each other's
+// read-modify-write of project.json (lost-update race).
+let spendChain: Promise<void> = Promise.resolve();
+export function addSpend(id: string, cost: number): Promise<void> {
+  spendChain = spendChain.then(async () => {
+    const meta = await readProjectMeta(id);
+    if (!meta) return;
+    meta.requests += 1;
+    if (typeof cost === "number" && cost > 0) meta.spent += cost;
+    await writeFile(join(projectDir(id), "project.json"), JSON.stringify(meta, null, 2), "utf8");
+  });
+  return spendChain.catch(() => {});
 }
 
 export async function deleteProject(id: string): Promise<boolean> {
