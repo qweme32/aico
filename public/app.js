@@ -16,6 +16,7 @@ const state = {
   count: 1, // parallel generations (1-4)
   lanes: [], // active generation lanes
   selected: null, // index of chosen lane
+  proto: null, // prototype sketch pad state
   _setModel: "", // pending global model (settings modal)
   _ovModel: "", // pending project override model
   _setReasoning: "medium", // pending global reasoning effort
@@ -376,6 +377,7 @@ async function selectProject(id) {
   state.identityRefs = new Set(state.current.icons);
   state.refWeights = {};
   state.genModel = "";
+  protoClear();
   $("#empty-state").classList.add("hidden");
   $("#project-view").classList.remove("hidden");
   $("#tabs").classList.remove("hidden");
@@ -690,7 +692,7 @@ function setCount(n) {
 }
 
 function baseBody(task) {
-  return {
+  const b = {
     task,
     refs: [...state.selectedRefs],
     refWeights: refWeightsPayload(),
@@ -698,6 +700,79 @@ function baseBody(task) {
     mode: state.mode,
     model: state.genModel,
   };
+  const proto = protoDataUrl();
+  if (proto) b.prototype = proto;
+  return b;
+}
+
+// ---- prototype sketch pad ----
+function initProto() {
+  const cv = $("#proto-canvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  const fillBg = () => {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, cv.width, cv.height);
+  };
+  fillBg();
+  const p = { cv, ctx, fillBg, drawn: false, tool: "pen", size: 4, drawing: false, last: null };
+  state.proto = p;
+
+  const at = (e) => {
+    const r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) };
+  };
+  const ink = () => (p.tool === "eraser" ? "#ffffff" : "#111111");
+  const dot = (q) => {
+    ctx.fillStyle = ink();
+    ctx.beginPath();
+    ctx.arc(q.x, q.y, p.size / 2, 0, Math.PI * 2);
+    ctx.fill();
+    if (p.tool !== "eraser") p.drawn = true;
+  };
+  const seg = (a, b) => {
+    ctx.strokeStyle = ink();
+    ctx.lineWidth = p.size;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    if (p.tool !== "eraser") p.drawn = true;
+  };
+  cv.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    cv.setPointerCapture(e.pointerId);
+    p.drawing = true;
+    p.last = at(e);
+    dot(p.last);
+  });
+  cv.addEventListener("pointermove", (e) => {
+    if (!p.drawing) return;
+    const q = at(e);
+    seg(p.last, q);
+    p.last = q;
+  });
+  const stop = () => (p.drawing = false);
+  cv.addEventListener("pointerup", stop);
+  cv.addEventListener("pointercancel", stop);
+}
+function setProtoTool(t) {
+  if (!state.proto) return;
+  state.proto.tool = t;
+  for (const b of document.querySelectorAll("#proto-tool .seg-btn"))
+    b.classList.toggle("active", b.dataset.tool === t);
+}
+function protoClear() {
+  const p = state.proto;
+  if (!p) return;
+  p.fillBg();
+  p.drawn = false;
+}
+function protoDataUrl() {
+  const p = state.proto;
+  return p && p.drawn ? p.cv.toDataURL("image/png") : null;
 }
 
 function laneMetaText(m) {
@@ -1007,6 +1082,14 @@ function wire() {
     b.onclick = () => setCount(+b.dataset.n);
   }
 
+  for (const b of document.querySelectorAll("#proto-tool .seg-btn")) {
+    b.onclick = () => setProtoTool(b.dataset.tool);
+  }
+  $("#proto-size").oninput = (e) => {
+    if (state.proto) state.proto.size = +e.target.value;
+  };
+  $("#proto-clear").onclick = protoClear;
+
   $("#btn-generate").onclick = startGenerate;
   $("#btn-regenerate").onclick = () => regenerate(false);
   $("#btn-regenerate-feedback").onclick = () => regenerate(true);
@@ -1046,6 +1129,7 @@ function wire() {
 // ---------- boot ----------
 (async function () {
   wire();
+  initProto();
   try {
     await loadSettings();
     await loadModels();

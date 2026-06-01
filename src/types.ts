@@ -37,6 +37,7 @@ export interface GenerateBody {
   size?: number; // square viewBox size for the generated icon; default 64
   mode?: "mono" | "color"; // monochrome (currentColor) or full color; default "mono"
   model?: string; // per-request model override (else inherits project/global)
+  prototype?: string; // optional hand-drawn shape sketch, PNG data URL
 }
 
 export interface Candidate {

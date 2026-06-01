@@ -84,6 +84,22 @@
             <div id="gen-refs" class="icon-grid pick"></div>
             <div id="gen-refs-empty" class="muted hidden">No icons yet — add some on the Project page.</div>
 
+            <details class="proto-card">
+              <summary>✎ Prototype — draw the shape (optional)</summary>
+              <div class="proto-tools">
+                <div class="seg" id="proto-tool">
+                  <button type="button" class="seg-btn active" data-tool="pen">✎ Pen</button>
+                  <button type="button" class="seg-btn" data-tool="eraser">⌫ Eraser</button>
+                </div>
+                <label class="inline brush">Brush
+                  <input id="proto-size" type="range" min="1" max="16" value="4" />
+                </label>
+                <button type="button" id="proto-clear" class="ghost">Clear</button>
+              </div>
+              <canvas id="proto-canvas" width="64" height="64"></canvas>
+              <p class="muted">Rough sketch of the icon shape — the model refines it into the collection style.</p>
+            </details>
+
             <div class="row">
               <button id="btn-generate" class="primary">Generate</button>
               <span id="gen-status" class="muted"></span>

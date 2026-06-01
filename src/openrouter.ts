@@ -100,10 +100,13 @@ function buildMessages(
       {
         type: "text",
         text:
-          "Here are existing icons from this collection. Study their style carefully and match it. " +
-          "Each icon is shown as its SVG source followed by a rendered preview. " +
-          "Each has an INFLUENCE weight (1-100%): weight high-influence icons heavily when " +
-          "matching style/stroke/proportion; treat low-influence ones as looser inspiration.",
+          `Below are ${refs.length} existing icon(s) FROM THE USER'S COLLECTION. They likely depict ` +
+          "COMPLETELY DIFFERENT things than what is requested (e.g. a flag, a chat bubble) — that is " +
+          "expected. Do NOT copy, trace, or transform them into the new icon. Study ONLY their shared " +
+          "visual LANGUAGE — stroke vs fill, line weight, corner radius, grid & proportion, padding, " +
+          "level of detail — and apply that same style to the brand-new icon requested at the end. " +
+          "Each icon is its SVG source + a rendered preview, with an INFLUENCE weight (1-100%): weight " +
+          "high-influence icons more when judging the style, treat low ones as looser inspiration.",
       },
     ];
     for (const ref of refs) {
@@ -119,6 +122,27 @@ function buildMessages(
       }
     }
     messages.push({ role: "user", content: parts });
+  }
+
+  if (body.prototype) {
+    messages.push({
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text:
+            "USER PROTOTYPE (LOOSE HINT ONLY): a quick hand-drawn doodle that conveys the rough CONCEPT / " +
+            "general idea the user has in mind — nothing more. It is NOT a target to reproduce.\n" +
+            "STRICT RULES for the prototype:\n" +
+            "- Do NOT copy its exact shape, position, placement, size, proportions, rotation, or composition.\n" +
+            "- It must NOT override the collection STYLE or the reference icons. Style and consistency win every time.\n" +
+            "- If the sketch conflicts with the collection's style/grid/conventions, IGNORE the sketch and follow the style.\n" +
+            "- Use it only as a starting vector for the idea, then design a proper, well-composed, centered icon " +
+            "from scratch in the collection's visual language. Feel free to deviate freely from the drawing.",
+        },
+        { type: "image_url", image_url: { url: body.prototype } },
+      ],
+    });
   }
 
   let task = `Create a new icon for this collection: ${body.task.trim()}`;
