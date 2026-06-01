@@ -36,6 +36,7 @@ export interface GenerateBody {
   refWeights?: Record<string, number>; // per-reference influence 1-100 (default 100)
   size?: number; // square viewBox size for the generated icon; default 64
   mode?: "mono" | "color"; // monochrome (currentColor) or full color; default "mono"
+  model?: string; // per-request model override (else inherits project/global)
 }
 
 export interface Candidate {

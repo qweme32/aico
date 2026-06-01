@@ -30,6 +30,7 @@ import {
 import { sanitizeSvg } from "./svg.ts";
 import { importUpload } from "./iconify.ts";
 import { exportIconifyJson, exportSvgZip } from "./export.ts";
+import { listModels } from "./models.ts";
 import { log, banner } from "./log.ts";
 import pkg from "../package.json" with { type: "json" };
 
@@ -46,6 +47,9 @@ r.put("/api/settings", async (req) => {
   // Never echo the key to logs; returning to the local UI is fine.
   return json(next);
 });
+
+// ---------- models (preset list + live pricing) ----------
+r.get("/api/models", async () => json(await listModels()));
 
 // ---------- projects ----------
 r.get("/api/projects", async () => json(await listProjects()));
@@ -123,6 +127,8 @@ r.post("/api/projects/:id/generate", async (req, p) => {
   const body = (await req.json()) as GenerateBody;
   if (!body.task || !body.task.trim()) return err("Task description required");
   const settings = resolveSettings(await getSettings(), proj.overrides);
+  // Per-request model override (generation page picker) beats project/global.
+  if (typeof body.model === "string" && body.model.trim()) settings.model = body.model.trim();
   let references: ReferenceIcon[] = [];
   // User explicitly picks which icons from the collection to use as references.
   if (Array.isArray(body.refs) && body.refs.length) {

@@ -11,7 +11,23 @@ const state = {
   refWeights: {}, // name -> influence 1-100 (default 100)
   tab: "generate",
   mode: "mono", // "mono" | "color"
+  models: [], // preset ModelInfo list from /api/models
+  genModel: "", // per-generation model override ("" = inherit project/global)
+  _setModel: "", // pending global model (settings modal)
+  _ovModel: "", // pending project override model
+  _setReasoning: "medium", // pending global reasoning effort
+  _ovReasoning: "", // pending project override reasoning ("" = inherit)
 };
+
+const REASONING_OPTS = [
+  { id: "low", label: "Low", desc: "fast" },
+  { id: "medium", label: "Medium", desc: "balanced" },
+  { id: "high", label: "High", desc: "deep" },
+];
+const STYLE_OPTS = [
+  { id: "mono", label: "Monochrome", desc: "currentColor" },
+  { id: "color", label: "Color", desc: "full palette" },
+];
 
 // ---------- helpers ----------
 async function api(path, opts = {}) {
@@ -43,6 +59,210 @@ async function fetchSvg(id, name) {
   return res.ok ? res.text() : "";
 }
 
+// ---------- model picker (custom dropdown) ----------
+function modelById(id) {
+  return (state.models || []).find((m) => m.id === id);
+}
+function fmtPrice(m) {
+  return m && m.priceIn != null ? `$${m.priceIn} / $${m.priceOut}` : "—";
+}
+function metaHtml(m) {
+  return (
+    `<span class="mpick-meta">` +
+    `<span class="spd spd-${m.speed}">${m.speed}</span>` +
+    `<span class="prc">${fmtPrice(m)}</span>` +
+    `</span>`
+  );
+}
+
+// opts: { value, allowInherit, resolved (id shown for "inherit"), onSelect(id) }
+function renderModelPicker(container, opts) {
+  if (!container) return;
+  let value = opts.value || "";
+  container.className = "mpick";
+  container.innerHTML = "";
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "mpick-trigger";
+  const menu = document.createElement("div");
+  menu.className = "mpick-menu hidden";
+
+  const items = [];
+  if (opts.allowInherit) {
+    const r = modelById(opts.resolved);
+    items.push({ id: "", label: `Inherit${r ? ` · ${r.label}` : ""}`, inherit: true, ref: r });
+  }
+  for (const m of state.models) items.push(m);
+
+  function paintTrigger() {
+    const m = modelById(value) || (value === "" ? modelById(opts.resolved) : null);
+    const name = value === "" ? `Inherit${m ? ` · ${m.label}` : ""}` : m ? m.label : value;
+    trigger.innerHTML =
+      `<span class="mpick-name">${name}</span>` +
+      (m ? metaHtml(m) : "") +
+      `<span class="mpick-caret">▾</span>`;
+  }
+  function paintMenu() {
+    menu.innerHTML = "";
+    for (const o of items) {
+      const item = document.createElement("div");
+      item.className = "mpick-item" + ((o.id || "") === (value || "") ? " sel" : "");
+      if (o.inherit) {
+        item.innerHTML =
+          `<span class="mpick-name">${o.label}</span>` + (o.ref ? metaHtml(o.ref) : "");
+      } else {
+        item.innerHTML = `<span class="mpick-name">${o.label}</span>` + metaHtml(o);
+      }
+      item.onclick = () => {
+        value = o.id;
+        paintTrigger();
+        paintMenu();
+        close();
+        opts.onSelect(o.id);
+      };
+      menu.appendChild(item);
+    }
+  }
+  const outside = (e) => {
+    if (!container.contains(e.target)) close();
+  };
+  function open() {
+    menu.classList.remove("hidden");
+    trigger.classList.add("open");
+    document.addEventListener("click", outside);
+  }
+  function close() {
+    menu.classList.add("hidden");
+    trigger.classList.remove("open");
+    document.removeEventListener("click", outside);
+  }
+  trigger.onclick = (e) => {
+    e.stopPropagation();
+    menu.classList.contains("hidden") ? open() : close();
+  };
+
+  paintTrigger();
+  paintMenu();
+  container.appendChild(trigger);
+  container.appendChild(menu);
+}
+
+async function loadModels() {
+  try {
+    state.models = await api("/api/models");
+  } catch {
+    state.models = [];
+  }
+}
+
+// Model the generation inherits when no per-request override is set.
+function inheritedModel() {
+  const o = state.current && state.current.overrides;
+  return (o && o.model) || (state.settings && state.settings.model) || "openai/gpt-5.5";
+}
+
+// Generic pretty dropdown for simple option lists (reasoning, style).
+// opts: { value, options:[{id,label,desc}], allowInherit, inheritLabel, onSelect }
+function renderSelect(container, opts) {
+  if (!container) return;
+  let value = opts.value ?? "";
+  container.className = "mpick";
+  container.innerHTML = "";
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "mpick-trigger";
+  const menu = document.createElement("div");
+  menu.className = "mpick-menu hidden";
+
+  const items = [];
+  if (opts.allowInherit) {
+    const r = opts.options.find((o) => o.id === opts.resolved);
+    items.push({ id: "", label: opts.inheritLabel || "Inherit", desc: r ? r.label : "" });
+  }
+  for (const o of opts.options) items.push(o);
+
+  const optOf = (v) => items.find((x) => (x.id || "") === (v || ""));
+  function paintTrigger() {
+    const o = optOf(value) || {};
+    trigger.innerHTML =
+      `<span class="mpick-name">${o.label ?? value}</span>` +
+      (o.desc ? `<span class="mpick-desc">${o.desc}</span>` : "") +
+      `<span class="mpick-caret">▾</span>`;
+  }
+  function paintMenu() {
+    menu.innerHTML = "";
+    for (const o of items) {
+      const it = document.createElement("div");
+      it.className = "mpick-item" + ((o.id || "") === (value || "") ? " sel" : "");
+      it.innerHTML =
+        `<span class="mpick-name">${o.label}</span>` +
+        (o.desc ? `<span class="mpick-desc">${o.desc}</span>` : "");
+      it.onclick = () => {
+        value = o.id;
+        paintTrigger();
+        paintMenu();
+        close();
+        opts.onSelect(o.id);
+      };
+      menu.appendChild(it);
+    }
+  }
+  const outside = (e) => {
+    if (!container.contains(e.target)) close();
+  };
+  function open() {
+    menu.classList.remove("hidden");
+    trigger.classList.add("open");
+    document.addEventListener("click", outside);
+  }
+  function close() {
+    menu.classList.add("hidden");
+    trigger.classList.remove("open");
+    document.removeEventListener("click", outside);
+  }
+  trigger.onclick = (e) => {
+    e.stopPropagation();
+    menu.classList.contains("hidden") ? open() : close();
+  };
+  paintTrigger();
+  paintMenu();
+  container.appendChild(trigger);
+  container.appendChild(menu);
+}
+
+// Named picker renderers — re-callable so inherited labels stay fresh.
+function renderGenModelPicker() {
+  renderModelPicker($("#gen-model-picker"), {
+    value: state.genModel,
+    allowInherit: true,
+    resolved: inheritedModel(),
+    onSelect: (v) => (state.genModel = v),
+  });
+}
+function renderGenStylePicker() {
+  renderSelect($("#gen-style-picker"), {
+    value: state.mode,
+    options: STYLE_OPTS,
+    onSelect: (v) => (state.mode = v),
+  });
+}
+function renderOvPickers() {
+  renderModelPicker($("#ov-model-picker"), {
+    value: state._ovModel,
+    allowInherit: true,
+    resolved: (state.settings && state.settings.model) || "openai/gpt-5.5",
+    onSelect: (v) => (state._ovModel = v),
+  });
+  renderSelect($("#ov-reasoning-picker"), {
+    value: state._ovReasoning,
+    options: REASONING_OPTS,
+    allowInherit: true,
+    resolved: (state.settings && state.settings.reasoningEffort) || "medium",
+    onSelect: (v) => (state._ovReasoning = v),
+  });
+}
+
 // ---------- settings ----------
 async function loadSettings() {
   state.settings = await api("/api/settings");
@@ -52,9 +272,19 @@ async function loadSettings() {
 function openSettings() {
   const s = state.settings || {};
   $("#set-key").value = s.openrouterKey || "";
-  $("#set-model").value = s.model || "openai/gpt-5.5";
+  state._setModel = s.model || "openai/gpt-5.5";
+  renderModelPicker($("#set-model-picker"), {
+    value: state._setModel,
+    allowInherit: false,
+    onSelect: (v) => (state._setModel = v),
+  });
   $("#set-temp").value = s.temperature ?? 0.7;
-  $("#set-reasoning").value = s.reasoningEffort || "medium";
+  state._setReasoning = s.reasoningEffort || "medium";
+  renderSelect($("#set-reasoning-picker"), {
+    value: state._setReasoning,
+    options: REASONING_OPTS,
+    onSelect: (v) => (state._setReasoning = v),
+  });
   $("#settings-status").textContent = "";
   $("#settings-modal").classList.remove("hidden");
 }
@@ -62,9 +292,9 @@ function openSettings() {
 async function saveSettings() {
   const patch = {
     openrouterKey: $("#set-key").value.trim(),
-    model: $("#set-model").value.trim() || "openai/gpt-5.5",
+    model: state._setModel || "openai/gpt-5.5",
     temperature: parseFloat($("#set-temp").value) || 0,
-    reasoningEffort: $("#set-reasoning").value,
+    reasoningEffort: state._setReasoning || "medium",
   };
   try {
     state.settings = await api("/api/settings", {
@@ -74,6 +304,11 @@ async function saveSettings() {
     });
     $("#model-badge").textContent = state.settings.model;
     $("#settings-modal").classList.add("hidden");
+    // Global changed → refresh dependent inherit labels.
+    if (state.current) {
+      renderOvPickers();
+      renderGenModelPicker();
+    }
     toast("Settings saved");
   } catch (e) {
     $("#settings-status").textContent = e.message;
@@ -118,6 +353,7 @@ async function selectProject(id) {
   state.selectedRefs = new Set(state.current.icons);
   state.identityRefs = new Set(state.current.icons);
   state.refWeights = {};
+  state.genModel = "";
   $("#empty-state").classList.add("hidden");
   $("#project-view").classList.remove("hidden");
   $("#tabs").classList.remove("hidden");
@@ -134,6 +370,8 @@ function switchTab(name) {
     $(`#page-${t}`).classList.toggle("hidden", t !== name);
     $(`#tab-${t}`).classList.toggle("active", t === name);
   }
+  // Refresh the gen model picker so its "Inherit · X" label reflects latest parent.
+  if (name === "generate" && state.current) renderGenModelPicker();
 }
 
 // ---------- render ----------
@@ -141,6 +379,8 @@ async function renderAll() {
   const p = state.current;
   $("#project-name").textContent = p.name;
   switchTab(state.tab);
+  renderGenStylePicker();
+  renderGenModelPicker();
   await renderRefPicker();
   renderProjectPage();
   await renderCollection();
@@ -153,9 +393,10 @@ function renderProjectPage() {
   $("#identity-status").textContent = "";
   $("#overrides-status").textContent = "";
   const o = p.overrides || {};
-  $("#ov-model").value = o.model || "";
+  state._ovModel = o.model || "";
+  state._ovReasoning = o.reasoningEffort || "";
+  renderOvPickers();
   $("#ov-temp").value = typeof o.temperature === "number" ? o.temperature : "";
-  $("#ov-reasoning").value = o.reasoningEffort || "";
   $("#stat-spent").textContent = "$" + (p.spent || 0).toFixed(5);
   $("#stat-requests").textContent = p.requests || 0;
   $("#stat-icons").textContent = p.icons.length;
@@ -347,11 +588,11 @@ async function saveIdentity() {
 
 async function saveOverrides() {
   const overrides = {};
-  const model = $("#ov-model").value.trim();
+  const model = (state._ovModel || "").trim();
   if (model) overrides.model = model;
   const temp = $("#ov-temp").value.trim();
   if (temp !== "") overrides.temperature = parseFloat(temp);
-  const eff = $("#ov-reasoning").value;
+  const eff = state._ovReasoning;
   if (eff) overrides.reasoningEffort = eff;
   const next = await api(`/api/projects/${state.current.id}`, {
     method: "PUT",
@@ -359,6 +600,7 @@ async function saveOverrides() {
     body: JSON.stringify({ overrides }),
   });
   state.current.overrides = next.overrides || {};
+  renderGenModelPicker(); // project override changed → refresh gen inherit label
   $("#overrides-status").textContent = "saved ✓";
   setTimeout(() => ($("#overrides-status").textContent = ""), 2000);
 }
@@ -413,13 +655,6 @@ function refWeightsPayload() {
   const out = {};
   for (const name of state.selectedRefs) out[name] = state.refWeights[name] ?? 100;
   return out;
-}
-
-function setMode(mode) {
-  state.mode = mode === "color" ? "color" : "mono";
-  for (const btn of document.querySelectorAll("#gen-mode .seg-btn")) {
-    btn.classList.toggle("active", btn.dataset.mode === state.mode);
-  }
 }
 
 // ---- chat panel rendering ----
@@ -610,6 +845,7 @@ async function startGenerate() {
     refWeights: refWeightsPayload(),
     size: genSize(),
     mode: state.mode,
+    model: state.genModel,
   });
 }
 
@@ -622,6 +858,7 @@ async function regenerate(withFeedback) {
     refWeights: refWeightsPayload(),
     size: genSize(),
     mode: state.mode,
+    model: state.genModel,
   };
   if (withFeedback) {
     const comment = $("#decline-comment").value.trim();
@@ -683,10 +920,6 @@ function wire() {
   };
   $("#btn-save-overrides").onclick = saveOverrides;
 
-  for (const btn of document.querySelectorAll("#gen-mode .seg-btn")) {
-    btn.onclick = () => setMode(btn.dataset.mode);
-  }
-
   $("#btn-generate").onclick = startGenerate;
   $("#btn-regenerate").onclick = () => regenerate(false);
   $("#btn-regenerate-feedback").onclick = () => regenerate(true);
@@ -727,6 +960,7 @@ function wire() {
   wire();
   try {
     await loadSettings();
+    await loadModels();
     await loadProjects();
     if (!state.settings.openrouterKey) {
       toast("Set your OpenRouter API key in Settings", "err");
