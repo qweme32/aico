@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>aico — AI icon generator</title>
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><text y='18' font-size='18'>✦</text></svg>" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">✦ aico</div>
+    <div class="spacer"></div>
+    <span id="model-badge" class="badge" title="active model"></span>
+    <button id="btn-settings" class="ghost">⚙ Settings</button>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <button id="btn-new-project" class="primary block">+ New project</button>
+      <ul id="project-list" class="project-list"></ul>
+    </aside>
+
+    <main id="main" class="main">
+      <div id="empty-state" class="empty">
+        <h2>No project selected</h2>
+        <p>Create a project, describe its visual identity, add reference icons, then generate.</p>
+      </div>
+
+      <section id="project-view" class="project-view hidden">
+        <div class="project-head">
+          <h1 id="project-name"></h1>
+          <nav class="tabs">
+            <button id="tab-generate" class="tab active">Generate</button>
+            <button id="tab-project" class="tab">Project</button>
+          </nav>
+        </div>
+
+        <!-- ===================== GENERATE PAGE ===================== -->
+        <div id="page-generate" class="page">
+          <details class="card" open>
+            <summary>Generate</summary>
+            <textarea id="task" rows="3" placeholder="Describe the icon to generate, e.g. 'a gear settings icon'"></textarea>
+
+            <div class="gen-opts">
+              <label class="inline">Canvas size
+                <input id="gen-size" type="number" min="8" max="512" step="1" value="64" />
+                <span class="muted">px viewBox (square)</span>
+              </label>
+              <div class="seg" id="gen-mode">
+                <button type="button" class="seg-btn active" data-mode="mono">Monochrome</button>
+                <button type="button" class="seg-btn" data-mode="color">Color</button>
+              </div>
+            </div>
+
+            <div class="gen-refs-head">
+              <span>Reference icons — click to select (<span id="gen-refs-count">0</span> chosen)</span>
+              <span class="refs-actions">
+                <button id="gen-refs-all" class="link" type="button">all</button>
+                <button id="gen-refs-none" class="link" type="button">none</button>
+              </span>
+            </div>
+            <div id="gen-refs" class="icon-grid pick"></div>
+            <div id="gen-refs-empty" class="muted hidden">No icons yet — add some on the Project page.</div>
+
+            <div class="row">
+              <button id="btn-generate" class="primary">Generate</button>
+              <span id="gen-status" class="muted"></span>
+            </div>
+
+            <div id="candidate" class="candidate hidden">
+              <div class="candidate-top">
+                <div class="candidate-preview">
+                  <div id="candidate-svg" class="svg-box big"></div>
+                  <div id="candidate-stage" class="muted stage"></div>
+                </div>
+                <div class="chat-panel">
+                  <div class="chat-head">
+                    <span>Model activity</span>
+                    <span id="chat-spinner" class="spinner hidden"></span>
+                  </div>
+                  <div id="chat-log" class="chat-log"></div>
+                </div>
+              </div>
+              <div class="candidate-controls">
+                <label>Icon name
+                  <input id="candidate-name" type="text" placeholder="icon-name" />
+                </label>
+                <div class="row">
+                  <button id="btn-approve" class="primary">✓ Approve → add to collection</button>
+                  <button id="btn-regenerate" class="ghost">↻ Regenerate</button>
+                </div>
+                <label>Decline / feedback
+                  <textarea id="decline-comment" rows="2" placeholder="What to change… then Regenerate with feedback"></textarea>
+                </label>
+                <button id="btn-regenerate-feedback" class="ghost">↻ Regenerate with feedback</button>
+                <details>
+                  <summary class="muted">Raw model output</summary>
+                  <pre id="candidate-raw" class="raw"></pre>
+                </details>
+              </div>
+            </div>
+          </details>
+        </div>
+
+        <!-- ===================== PROJECT PAGE ===================== -->
+        <div id="page-project" class="page hidden">
+          <div class="card">
+            <div class="proj-name-row">
+              <label class="grow">Project name
+                <input id="proj-name" type="text" />
+              </label>
+              <button id="btn-save-name" class="primary">Rename</button>
+              <button id="btn-delete-project" class="danger ghost">Delete</button>
+            </div>
+          </div>
+
+          <div class="card stats">
+            <div class="stat"><div class="stat-val" id="stat-spent">$0</div><div class="stat-lbl">total spent</div></div>
+            <div class="stat"><div class="stat-val" id="stat-requests">0</div><div class="stat-lbl">requests</div></div>
+            <div class="stat"><div class="stat-val" id="stat-icons">0</div><div class="stat-lbl">icons</div></div>
+          </div>
+
+          <details class="card" open>
+            <summary>Identity (system prompt)</summary>
+            <textarea id="identity" rows="6" placeholder="Describe the visual identity: style (filled/stroke), grid, line weight, corner radius, color rules, mood…"></textarea>
+
+            <div class="gen-refs-head">
+              <span>Icons to analyze — click to select (<span id="idn-refs-count">0</span> chosen). Fewer = faster.</span>
+              <span class="refs-actions">
+                <button id="idn-refs-all" class="link" type="button">all</button>
+                <button id="idn-refs-none" class="link" type="button">none</button>
+              </span>
+            </div>
+            <div id="idn-refs" class="icon-grid pick"></div>
+            <div id="idn-refs-empty" class="muted hidden">No icons yet — add some below.</div>
+
+            <div class="row">
+              <button id="btn-save-identity" class="primary">Save identity</button>
+              <button id="btn-gen-identity" class="ghost" title="Analyze selected icons and draft an identity">✨ Generate from selected</button>
+              <span id="identity-status" class="muted"></span>
+            </div>
+          </details>
+
+          <details class="card" open>
+            <summary>Model overrides (blank = inherit global settings)</summary>
+            <div class="grid2">
+              <label>Model
+                <input id="ov-model" type="text" placeholder="inherit" />
+              </label>
+              <label>Temperature
+                <input id="ov-temp" type="number" step="0.1" min="0" max="2" placeholder="inherit" />
+              </label>
+              <label>Reasoning effort
+                <select id="ov-reasoning">
+                  <option value="">inherit</option>
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                </select>
+              </label>
+            </div>
+            <div class="row">
+              <button id="btn-save-overrides" class="primary">Save overrides</button>
+              <span id="overrides-status" class="muted"></span>
+            </div>
+          </details>
+
+          <details class="card" open>
+            <summary>Icon collection (<span id="icon-count">0</span>)</summary>
+            <div id="dropzone" class="dropzone">
+              Drop .svg or IconifyJSON (.json) here, or
+              <label class="link">browse<input id="file-input" type="file" accept=".svg,.json" multiple hidden /></label>
+            </div>
+            <div id="ref-errors" class="errors"></div>
+            <div class="row">
+              <button id="btn-export-svg" class="ghost">⬇ Export SVG (zip)</button>
+              <button id="btn-export-iconify" class="ghost">⬇ Export IconifyJSON</button>
+            </div>
+            <div id="icons" class="icon-grid"></div>
+          </details>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings modal -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-box">
+      <h2>Settings</h2>
+      <label>OpenRouter API key
+        <input id="set-key" type="password" placeholder="sk-or-..." autocomplete="off" />
+      </label>
+      <label>Model
+        <input id="set-model" type="text" placeholder="openai/gpt-5.5" />
+      </label>
+      <label>Temperature
+        <input id="set-temp" type="number" step="0.1" min="0" max="2" />
+      </label>
+      <label>Reasoning effort (more = slower, deeper thinking)
+        <select id="set-reasoning">
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+        </select>
+      </label>
+      <label>HTTP-Referer
+        <input id="set-referer" type="text" />
+      </label>
+      <label>X-Title
+        <input id="set-title" type="text" />
+      </label>
+      <div class="row end">
+        <button id="btn-settings-cancel" class="ghost">Cancel</button>
+        <button id="btn-settings-save" class="primary">Save</button>
+      </div>
+      <p id="settings-status" class="muted"></p>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
