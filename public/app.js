@@ -881,8 +881,8 @@ async function runLane(lane, body) {
   }
 }
 
-async function generateBatch(body) {
-  const n = state.count;
+async function generateBatch(body, countOverride) {
+  const n = countOverride || state.count;
   const btns = ["#btn-generate", "#btn-regenerate", "#btn-regenerate-feedback", "#btn-approve"];
   btns.forEach((b) => ($(b).disabled = true));
   state._task = body.task;
@@ -934,6 +934,8 @@ async function regenerate(withFeedback) {
     if (!comment) return toast("Add feedback first", "err");
     body.comment = comment;
     body.previousSvg = c.svg;
+    // Iterating one chosen variant → produce a single result, not the full batch.
+    return generateBatch(body, 1);
   }
   await generateBatch(body);
 }
